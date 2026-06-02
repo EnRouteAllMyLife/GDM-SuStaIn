@@ -1,0 +1,90 @@
+---
+title: "For Clustering"
+author: "Yumeng (Ada) Qi"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    code_folding: hide
+    toc: true
+    toc_float: true
+    toc_depth: 2
+---
+
+
+```{r setup, include=FALSE, message=FALSE, warning = FALSE}
+knitr::opts_chunk$set(echo = TRUE,message=FALSE, warning=FALSE)
+library(arsenal)
+library(sjPlot)
+library(tidyverse)
+library(ggplot2)
+library(patchwork)
+library(knitr)
+library(kableExtra)
+library(ggpubr)
+library(rstatix)
+library(ggeffects)
+theme_set(theme_bw() + theme(text = element_text("serif"), panel.grid = element_blank()))
+source("./R/lmm_gdm.R")
+```
+
+```{r}
+load("/Users/luchen/Documents/Xi/Kangyi/Data/ABCD_Resilience_preprocessed_1012.RData")
+
+df_fmri = df_base|>
+  select(SubID, starts_with("rsfmr"))|>
+  mutate(SubID = gsub("NDAR","",SubID))
+
+df = read_csv("./sim_lobe_1109/df_adj_clean.csv")|>
+  mutate(subtype = case_match(subtype, 
+                              1~"Subtype 1",
+                              2~"Subtype 2",.default = "HC"))|>
+  rename(sex = demo_sex_v2,
+         age = interview_age,
+         race = race.6level_bl,
+         pubertal_stage = pds_p_combined,
+         household_income = household.income_long,
+         maternal_age = devhx_3_p,
+         alc_tobacco_use = alc_tobacco_pregnancy_combined,
+         saw_doctor = devhx_103_p,
+         weight_level = ow_ob,
+         parental_education = high.educ.bin_long)|>
+  mutate(across(c(sex,alc_tobacco_use,), ~factor(.)))|>
+  mutate(race = case_when(race == "White" ~ "White",
+                          race == "Black" ~ "Black",.default = "Others"),
+         race = factor(race, levels = c("White","Black","Others")),
+         whtr = anthro_waist_cm/anthro_height_cm,
+         pubertal_stage = as.numeric(pubertal_stage),
+         pubertal_stage = case_match(pubertal_stage,
+                                     1 ~ "Prepuberty",
+                                     2 ~ "Early puberty",
+                                     c(3,4,5) ~"Mid–post puberty"),
+         pubertal_stage = factor(pubertal_stage,levels = c("Prepuberty","Early puberty","Mid–post puberty")),
+         parental_education = factor(parental_education, levels = c(1,2),
+                                     labels = c("No bachelor’s degree","Bachelor’s degree or higher")),
+         weight_level = case_match(weight_level,
+                                   "None"~"Underweight",
+                                   "healthy" ~ "Healthy",
+                                   "overweight" ~ "Overweight",
+                                   "obese" ~ "Obese"),
+         weight_level = factor(weight_level, levels = c("Underweight","Healthy","Overweight","Obese")))
+```
+
+```{r}
+
+library(cluster)
+data_scaled = df|> filter(subtype != "HC")|>select(ends_with("_adj"))
+clustering_vector = df|> filter(subtype != "HC")|> mutate(subtype = if_else(subtype=="Subtype 1",1,2))|>pull(subtype)
+dist_matrix <- dist(data_scaled)   # Euclidean by default
+
+
+sil <- cluster::silhouette(clustering_vector, dist_matrix)
+plot(sil)                    # Silhouette plot
+mean(sil[, "sil_width"])     # Average silhouette width
+
+
+library(fpc)
+cluster.stats(d = dist_matrix, clustering_vector)$ch
+hopkins_stat = hopkins(data_scaled, n = nrow(data_scaled) - 1)
+print(hopkins_stat)
+
+```

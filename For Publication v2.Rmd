@@ -1,0 +1,997 @@
+---
+title: "For Publication v2"
+author: "Yumeng (Ada) Qi"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    code_folding: hide
+    toc: true
+    toc_float: true
+    toc_depth: 2
+---
+
+
+```{r setup, include=FALSE, message=FALSE, warning = FALSE}
+knitr::opts_chunk$set(echo = TRUE,message=FALSE, warning=FALSE)
+library(arsenal)
+library(sjPlot)
+library(tidyverse)
+library(ggplot2)
+library(patchwork)
+library(knitr)
+library(kableExtra)
+library(ggpubr)
+library(rstatix)
+library(ggeffects)
+library(lme4)
+theme_set(theme_bw() + theme(text = element_text("serif"), panel.grid = element_blank()))
+setwd("/Users/luchen/Documents/Xi/SuStaIn/SOFTX-D-21-00098/GDM pipe")
+source("./R/lmm_gdm.R")
+source("./R/glmm_gdm.R")
+source("./R/effect_size.R")
+source("./R/Prevalence.R")
+```
+
+# Load Data
+
+```{r}
+
+df = read_csv("./sim_lobe_0419_v5/df_adj_clean.csv",show_col_types = FALSE)|>  
+  select(-parental_education)|>
+  mutate(subtype = case_match(subtype, 
+                              1~"Subtype 1",
+                              2~"Subtype 2",.default = "HC"),
+         across(c("adhd_c","disruptive_behavior_c", "anxiety_c",
+                  "ocd_c","depressive_disorder_c",
+                  "bipolar_disorder_c","feeding_eating_disorder_c",
+                  "post_traumatic_stress_c","autism_c",
+                  "adhd_p","disruptive_behavior_p", "anxiety_p",
+                  "ocd_p","depressive_disorder_p",
+                  "bipolar_disorder_p","feeding_eating_disorder_p",
+                  "post_traumatic_stress_p"), ~ if_else(. == "None", NA,
+                                                        factor(., levels = c('0.0', '1.0'), labels = c('0','1')))))|>
+  rename(#sex = demo_sex_v2,
+ #        age = interview_age,
+         race = race.6level_bl,
+         pubertal_stage = pds_p_combined,
+         household_income = household.income_long,
+         maternal_age = devhx_3_p,
+         alc_tobacco_use = alc_tobacco_pregnancy_combined,
+         saw_doctor = devhx_103_p,
+         weight_level = ow_ob,
+         parental_education = high.educ.bin_long
+ )|>
+  mutate(across(c(sex,alc_tobacco_use,), ~factor(.)),
+         race = case_when(race == "White" ~ "White",
+                          race == "Black" ~ "Black",.default = "Others"),
+         race = factor(race, levels = c("White","Black","Others")),
+         whtr = anthro_waist_cm/anthro_height_cm,
+         pubertal_stage = as.numeric(pubertal_stage),
+         pubertal_stage = case_match(pubertal_stage,
+                                     1 ~ "Prepuberty",
+                                     2 ~ "Early puberty",
+                                     c(3,4,5) ~"Mid–post puberty"),
+         pubertal_stage = factor(pubertal_stage,levels = c("Prepuberty","Early puberty","Mid–post puberty")),
+         parental_education = factor(parental_education, levels = c(1,2),
+                                     labels = c("No bachelor’s degree","Bachelor’s degree or higher")),
+         weight_level = case_match(weight_level,
+                                   "None"~"Underweight",
+                                   "healthy" ~ "Healthy",
+                                   "overweight" ~ "Overweight",
+                                   "obese" ~ "Obese"),
+         weight_level = factor(weight_level, levels = c("Underweight","Healthy","Overweight","Obese")),
+         pregnacy_term = case_when(gestational_age < 37 ~"Preterm",
+                                   gestational_age < 39 ~"Early Term",
+                                   gestational_age < 41 ~ "Full Term",
+                                                     .default = NA),
+         pregnacy_term = factor(pregnacy_term, levels = c("Preterm","Early Term","Full Term")),
+         across(starts_with("ksads_"),~as.factor(.)))
+```
+
+# Table 1, Demographics and KSADS
+
+```{r, define labels}
+mylabels = list(sex = "Sex", 
+                age = "Age, months",
+                race = "Race/ethnicity",
+                household_income = "Family income",
+                pubertal_stage = "Pubertal stage",
+                parental_education = "Parental education (highest)",
+                weight_level = "Weight level",
+                bmi = "BMI",
+                bmiz = "BMI-z",
+                whtr = "WHtR",
+                anthro_height_cm = "Height(cm)",
+                anthro_weight_kg = "Weight(kg)",
+                birth_weight_oz = "Birth weight(oz)",
+                maternal_age = "Maternal age, yrs",
+                gestational_age = "Gestational age, months",
+                pregnacy_term = "Pregnacy Term",
+                alc_tobacco_use = "Maternal alcohol/tobacco use",
+                EstimatedTotalIntraCranialVol = "eTIV(mm³)",
+                adhd_c = "ADHD",
+                disruptive_behavior_c = "Disruptive Behavior Disorder",
+                anxiety_c = "Anxiety",
+                ocd_c = "OCD",
+                depressive_disorder_c = "Depressive Disorder",
+                bipolar_disorder_c = "Bipolar Disorder",
+                feeding_eating_disorder_c = "Feeding/Eating Disorder",
+                post_traumatic_stress_c = "Posttraumatic Stress Disorder",
+                schizophrenia_c = "Unspecified Schizophrenia Spectrum",
+                autism_c = "ASD"#,
+              #  adhd_p = "ADHD",
+              #  disruptive_behavior_p = "Disruptive Behavior Disorder",
+              #  anxiety_p = "Anxiety",
+              #  obsessive_compulsive_disorder_p = "OCD",
+              #  depressive_disorder_p = "MDD/Persistent Depressive Disorder",
+              #  bipolar_disorder_p = "Bipolar Disorder",
+              #  feeding_eating_disorder_p = "Feeding/Eating Disorder",
+              #  post_traumatic_stress_p = "Posttraumatic Stress Disorder",
+              #  schizophrenia_p = "Unspecified Schizophrenia Spectrum"
+              )
+
+```
+
+```{r, effect size}
+df_sub = df|>filter(subtype != "HC")
+df_ez = NULL
+for (i in 1:length(mylabels)){
+  #print(names(mylabels)[i])
+  df_ez = rbind(df_ez,
+                effect_size(data = df_sub,
+                            i = names(mylabels)[i],
+                            by_y = "subtype",
+                            labels = mylabels[[i]]))
+}
+
+df_ez = df_ez |>
+  mutate(Variable = paste0("**", Variable, "**"))
+```
+
+
+```{r, results='asis'}
+control = tableby.control(test = TRUE
+                          ,total = TRUE
+                          ,numeric.stats = c("meansd")
+                          ,numeric.simplify = TRUE
+                          ,cat.stats = c("countpct")
+                          ,cat.simplify = TRUE
+                          ,cat.test = "chisq"
+                          ,chisq.correct = FALSE
+                          )
+
+
+tmp = formulize("subtype",
+                c("age","sex","race","household_income", "parental_education","pubertal_stage"
+                  ,"weight_level","bmi","bmiz","whtr","anthro_height_cm","anthro_weight_kg"
+                  ,"adhd_c","disruptive_behavior_c", "anxiety_c","ocd_c","depressive_disorder_c"
+                  ,"bipolar_disorder_c","feeding_eating_disorder_c","post_traumatic_stress_c"
+                           ))
+summary(tableby(tmp,data = df,control = control, 
+                      digits = 2), labelTranslations = mylabels)
+
+tab = summary(tableby(tmp,data = df|>filter(subtype != "HC"),control = control, 
+                      digits = 2), labelTranslations = mylabels)|>
+  padjust(method = "fdr")|> 
+  as.data.frame()|> 
+  rename(Variable = 1) |>
+  left_join(df_ez, by = "Variable")|>
+  mutate(ez = if_else(is.na(ez),"",as.character(ez)))|>
+  rename(`Effect Size` = ez)|>
+  select(Variable,`Subtype 1 (N=362)`,	`Subtype 2 (N=211)`,`Total (N=573)`,`Effect Size`, `p value`)
+tab|>
+  kable(format = "markdown", align = "lccc")
+
+```
+
+
+# Table 2, sMRI
+
+```{r}
+control = tableby.control(test = TRUE
+                          ,total = TRUE
+                          ,numeric.stats = c("Nmiss", "meansd")
+                          ,numeric.simplify = TRUE
+                          ,cat.simplify = TRUE
+                          )
+
+df_sub = df|>filter(subtype!="HC")
+mylabels = list(frontal_thick_mean = "Frontal (CT)", 
+                parietal_thick_mean = "Parietal (CT)",
+                occipital_thick_mean = "Occipital (CT)",
+                temporal_thick_mean = "Temporal (CT)",
+                cingulate_thick_mean = "Cingulate (CT)",
+                insula_thick_mean = "Insula (CT)",
+                
+                frontal_vol_mean = "Frontal (BV)", 
+                parietal_vol_mean = "Parietal (BV)",
+                occipital_vol_mean = "Occipital (BV)",
+                temporal_vol_mean = "Temporal (BV)",
+                cingulate_vol_mean = "Cingulate (BV)",
+                insula_vol_mean = "Insula (BV)",
+                
+                frontal_area_mean = "Frontal (SA)",
+                parietal_area_mean = "Parietal (SA)",
+                occipital_area_mean = "Occipital (SA)",
+                temporal_area_mean = "Temporal (SA)",
+                cingulate_area_mean = "Cingulate (SA)",
+                insula_area_mean = "Insula (SA)")
+
+df_ez = NULL
+for (i in 1:length(mylabels)){
+  df_ez = rbind(df_ez,
+                effect_size(data = df_sub,
+                            i = names(mylabels)[i],
+                            by_y = "subtype",
+                            labels = mylabels[[i]]),
+                ref_levels = c("Subtype 1", "Subtype 2"))
+}
+
+df_ez = df_ez |>
+  mutate(Variable = paste0("**", Variable, "**"))
+```
+
+```{r, results='asis'}
+df_sub = df|>filter(subtype!="HC")|>
+   select(subtype,labels(mylabels)[1:6])
+ # select(subtype,labels(mylabels)[7:12])
+ # select(subtype,labels(mylabels)[13:18])
+ #select(subtype,labels(mylabels))
+tab = summary(tableby(subtype~ .,
+                      data =  df_sub,
+                      #data = df_sub|>select(subtype,ends_with("vol_mean")),
+                      control = control, digits = 2),labelTranslations = mylabels)|>
+  padjust(method = "fdr")|>
+  as.data.frame()|> 
+  rename(Variable = 1) |>
+  left_join(df_ez, by = "Variable")|>
+  mutate(ez = if_else(is.na(ez),"",as.character(ez)))|>
+  rename(`Effect Size` = ez)|>
+  select(Variable,`Subtype 1 (N=362)`,	`Subtype 2 (N=211)`,`Total (N=573)`,`Effect Size`, `p value`)
+tab|>
+  kable(format = "markdown", align = "lccc")
+```
+
+
+# Table 3, Longitudinal
+
+```{r}
+library(lubridate)
+library(longCombat)
+
+## longitudinal KSADS
+load("/Users/luchen/Documents/Xi/SuStaIn/Data/ksads_0417.RData")
+## longitudinal sMRI
+df_mri = read.csv("/Users/luchen/Documents/Xi/SuStaIn/Data/ABCD_v5.1_sMRI 2.csv")|>
+  rename(SubID = "src_subject_id")|>
+  mutate(SubID= sub("NDAR_",SubID, replacement = ""))
+## longitudinal BMI, NIH, CBCL
+cbcl_list = c("cbcl_scr_syn_anxdep_t", "cbcl_scr_syn_withdep_t", "cbcl_scr_syn_somatic_t", "cbcl_scr_syn_social_t",
+              "cbcl_scr_syn_thought_t", "cbcl_scr_syn_attention_t", "cbcl_scr_syn_rulebreak_t",
+              "cbcl_scr_syn_aggressive_t", "cbcl_scr_syn_internal_t", "cbcl_scr_syn_external_t",
+              "cbcl_scr_syn_totprob_t", "cbcl_scr_dsm5_depress_t", "cbcl_scr_dsm5_anxdisord_t",
+              "cbcl_scr_dsm5_somaticpr_t", "cbcl_scr_dsm5_adhd_t", "cbcl_scr_dsm5_opposit_t",
+              "cbcl_scr_dsm5_conduct_t", "cbcl_scr_07_sct_t", "cbcl_scr_07_ocd_t",
+              "cbcl_scr_07_stress_t")
+nih_list = c("nihtbx_picvocab_fc", "nihtbx_flanker_fc", "nihtbx_pattern_fc", "nihtbx_picture_fc",
+              "nihtbx_reading_fc", "nihtbx_cardsort_fc", "nihtbx_list_fc",
+              "nihtbx_cryst_fc", "nihtbx_fluidcomp_fc", "nihtbx_totalcomp_fc")
+
+df_bmi = read.csv("/Users/luchen/Documents/Xi/SuStaIn/Data/abcd_Longitudinal_v5.1_20250903.csv")|>
+  select(src_subject_id, eventname, bmi, anthro_height_cm,anthro_weight_kg,pds_p_combined,
+         all_of(cbcl_list),
+         all_of(nih_list))|>
+  rename(SubID = src_subject_id,
+         pubertal_stage = pds_p_combined)|>
+  mutate(SubID= sub("NDAR_",SubID, replacement = ""))
+
+df_long = df_bmi|>
+  left_join(df_mri, by = join_by(SubID, eventname), suffix = c("", "_drop"))|>
+  select(-ends_with("_drop"))|>
+  left_join(df|>select(SubID, eventname, sex, age, site,stage, subtype,race,parental_education,household_income),by = join_by(SubID, eventname))|>
+  left_join(df_ksads_agg, by = join_by(SubID, eventname), suffix = c("_drop", ""))|>
+  mutate(eventname = case_match(eventname,
+                                "baseline_year_1_arm_1" ~ 0,
+                                "1_year_follow_up_y_arm_1" ~ 1,
+                                "2_year_follow_up_y_arm_1" ~ 2,
+                                "3_year_follow_up_y_arm_1" ~ 3,
+                                "4_year_follow_up_y_arm_1" ~4))|>
+  select(-ends_with("_drop"))
+id_drop = df_long|>filter(eventname == 0 & is.na(subtype))|>pull(SubID)
+
+df_long = df_long |>
+  filter(!(SubID %in% id_drop))|>
+  # convert study date to proper Date format
+  mutate(study_date = ymd(mri_info_studydate))
+# Step 2: extract baseline values (where eventname == 0)
+
+df_baseline = df_long |>
+  filter(eventname == 0) |>
+  select(SubID, sex, age, site,stage,subtype,race,parental_education,household_income,baseline_date = study_date)|>
+  rename(age_bl = age)
+
+# Step 3: join baseline info back to full df
+df_long = df_long |>
+  left_join(df_baseline, by = "SubID",suffix = c("_drop","")) |>
+  mutate(
+    # compute age at visit based on baseline
+    age = round(age_bl + interval(baseline_date, study_date) %/% months(1))
+  )|>
+  select(-ends_with("_drop"))
+
+
+cdk_dic = readxl::read_excel("/Users/luchen/Documents/Xi/SuStaIn/Data/cdk_dic.xlsx")|>
+  filter(take == 1)
+roi_list = list(
+  area = c(paste0("smri_area_cdk_",cdk_dic|>pull(region),"lh"),
+           paste0("smri_area_cdk_",cdk_dic|>pull(region),"rh")),
+  thick = c(paste0("smri_thick_cdk_",cdk_dic|>pull(region),"lh"),
+           paste0("smri_thick_cdk_",cdk_dic|>pull(region),"rh")),
+  vol = c(paste0("smri_vol_cdk_",cdk_dic|>pull(region),"lh"),
+           paste0("smri_vol_cdk_",cdk_dic|>pull(region),"rh"))
+)
+
+combat = longCombat(
+  data = df_long|> 
+    select(SubID,eventname,age,sex,site,roi_list[["area"]],roi_list[["thick"]],roi_list[["vol"]])|>drop_na(),
+  idvar = "SubID",
+  timevar = "eventname",
+  batchvar = "site",
+  formula = "age + sex",
+  ranef = "(1|SubID)",
+  features = c(roi_list[["area"]],roi_list[["thick"]],roi_list[["vol"]])
+)
+
+df_long= combat$data_combat|>
+  rename_with(~ gsub("\\.combat", "", .x))|>
+  right_join(df_long, join_by(SubID, eventname), suffix = c("", "_drop"))|>
+  select(-ends_with("_drop"))
+```
+
+
+
+```{r}
+for ( i in c("vol","thick","area")){
+ # print(i)
+  for (l in unique(cdk_dic |> pull(lobe))){
+  #  print(l)
+    roi = cdk_dic |> filter(lobe == l) |> pull(region)
+    print(length(roi))
+    pattern = paste(roi, collapse = "|")
+    regex = paste0("^smri_", i,"_cdk_(", pattern, ").*?(lh|rh)$")
+    df_lob = df_long |>
+      select(SubID, matches(regex))|>
+      mutate()
+    matched_cols = grep(regex, names(df), value = TRUE)
+    avg_colname = paste0(tolower(l), "_",i,"_mean")
+    avg_colname_z = paste0(tolower(l), "_",i,"_z")
+    df_long[[avg_colname]] = df_lob[, matched_cols] |> rowMeans(na.rm = TRUE)
+    df_long[[avg_colname_z]] = df_lob[, matched_cols] |> rowMeans(na.rm = TRUE) |> scale()
+}}
+
+```
+
+
+
+
+
+
+
+## BMI
+
+```{r}
+df_result = NULL
+df_sub = df_long|> filter(subtype != "HC")
+
+df_sub = df_long|> filter(subtype != "HC",!is.na(bmi),!is.na(anthro_height_cm))
+
+for (i in c("bmi","anthro_height_cm","anthro_weight_kg")){
+  df_result = rbind(df_result,lmm_gdm(data = df_sub, 
+                                      covariates = c("age_bl","sex","race","household_income","pubertal_stage","parental_education"),
+                                      time = "eventname",
+                                      predictor = "subtype", 
+                                      outcome = i, id = "SubID"))
+}
+
+
+df_adjusted = df_result |>
+  mutate(
+    term_group = case_when(
+      grepl("^subtypeSubtype 2:", terms) ~ "Interaction",
+      grepl("^subtypeSubtype 2$", terms) ~ "Subtype2",
+      grepl("^eventname$", terms) ~ "Eventname",
+      TRUE ~ "Other"
+    )
+  ) |>
+  group_by(term_group) |>
+  mutate(p_fdr = p.adjust(p, method = "fdr")) |>
+  ungroup()
+
+df_adjusted|>
+  mutate(terms = rep(c("subtype2","event","interaction"), times = 3)) |>
+  mutate(p = if_else(p < 0.001, "0.001",sprintf("%.3f", p)),
+         p = if_else(p_fdr < 0.05, paste0(p,"+"),p),
+         p_fdr = if_else(p_fdr < 0.001,"0.001",sprintf("%.3f", p_fdr)))|>
+  dplyr::select(c("terms" ,"Estimate" , "ci","p","p_fdr"))|>
+  kable(format = "html",
+        digits = 2, booktab = T, row.names = F, 
+        col.names = c("Terms",  "Estimate", "95% CI", "p value","q value"),
+        escape = F, align = "lcccc") |>
+  kable_styling(latex_options = "hold_position") |>
+  pack_rows("bmi", 1, 3) |>
+  pack_rows("anthro_height_cm", 4, 6)|>
+  pack_rows("anthro_weight_kg", 7, 9)
+
+```
+
+
+
+## KSADS
+
+```{r}
+df_result = NULL
+df_sub = df_long|> filter(subtype != "HC",eventname %in% c(0,2,4)
+                          #,!is.na(adhd_c)
+                          #,!is.na(disruptive_behavior_c)
+                          #, !is.na(anxiety_c)
+                          #, !is.na(ocd_c)
+                          #, !is.na(bipolar_disorder_c)
+                          , !is.na(feeding_eating_disorder_c)
+                          )
+
+
+#df_sub = df_long|> filter(subtype != "HC")
+for (i in c("adhd_c","disruptive_behavior_c", "anxiety_c","ocd_c","bipolar_disorder_c","feeding_eating_disorder_c")){
+  print(i)
+  df_result = rbind(df_result,glm_mixed_gdm (data = df_sub, 
+                                      covariates = c("age_bl","sex","race","household_income","pubertal_stage","parental_education"),
+                                      time = "eventname",
+                                      predictor = "subtype", 
+                                      outcome = i, id = "SubID"))
+}
+
+df_adjusted = df_result |>
+  mutate(
+    term_group = case_when(
+      grepl("^subtypeSubtype 2:", terms) ~ "Interaction",
+      grepl("^subtypeSubtype 2$", terms) ~ "Subtype2",
+      grepl("^eventname$", terms) ~ "Eventname",
+      TRUE ~ "Other"
+    )
+  ) |>
+  group_by(term_group) |>
+  mutate(p_fdr = p.adjust(p, method = "fdr")) |>
+  ungroup()
+
+
+  
+df_adjusted|>
+  mutate(terms = rep(c("subtype2","event","interaction"), times = 6)) |>
+  mutate(p = if_else(p < 0.001, "0.001",sprintf("%.3f", p)),
+         p = if_else(p_fdr < 0.05, paste0(p,"+"),p),
+         p_fdr = if_else(p_fdr < 0.001,"0.001",sprintf("%.3f", p_fdr)))|>
+  dplyr::select(c("terms" ,"Estimate" , "ci","p","p_fdr"))|>
+  kable(format = "html",
+        digits = 2, booktab = T, row.names = F, 
+        col.names = c("Terms",  "OR", "95% CI", "p value","p_fdr"),
+        escape = F, align = "lcccc") |>
+  kable_styling(latex_options = "hold_position") |>
+  pack_rows("ADHD", 1, 3) |>
+  pack_rows("Disruptive Behavior Disorder", 4, 6)|>
+  pack_rows("Anxiety", 7, 9)|>
+  pack_rows("OCD", 10, 12)|>
+  #pack_rows("Depressive Disorder", 13, 15)|>
+  pack_rows("Bipolar Disorder", 13, 15)|>
+  pack_rows("Feeding/Eating Disorder", 16, 18)
+ # pack_rows("Post-traumatic Stress Disorder", 22, 24)
+```
+
+
+
+
+```{r}
+p1 = plot_prevalence(df_sub, anxiety_c, "Anxiety")
+
+p2 = plot_prevalence(df_sub, ocd_c, "OCD")
+
+p3 = plot_prevalence(df_sub, adhd_c, "ADHD")
+
+p1 + p2 + p3 + plot_layout(guides = "collect") & theme(legend.position = "bottom")
+```
+
+
+
+## Thickness
+
+
+
+```{r}
+df_result = NULL
+lobe_level = c("frontal","parietal","occipital","temporal","cingulate","insula")
+df_sub = df_long|> filter(subtype != "HC",!is.na(frontal_thick_mean))
+for (i in paste0(lobe_level,"_thick_z")){
+  df_result = rbind(df_result,lmm_gdm(data = df_sub, 
+                                      covariates = c("sex","age_bl"),
+                                      time = "eventname",
+                                      predictor = "subtype", 
+                                      outcome = i, id = "SubID"))
+}
+
+
+main_effect_p = seq(from = 1, to = 18,by =3)
+
+df_adjusted <- df_result |>
+  mutate(
+    term_group = case_when(
+      grepl("^subtypeSubtype 2:", terms) ~ "Interaction",
+      grepl("^subtypeSubtype 2$", terms) ~ "Subtype2",
+      grepl("^eventname$", terms) ~ "Eventname",
+      TRUE ~ "Other"
+    )
+  ) |>
+  group_by(term_group) |>
+  mutate(p_fdr = p.adjust(p, method = "fdr")) |>
+  ungroup()
+
+df_adjusted|>
+  mutate(terms = rep(c("subtype2","event","interaction"), times = 6)) |>
+  mutate(p = if_else(p < 0.001, "0.001",sprintf("%.3f", p)),
+         p = if_else(p_fdr < 0.05, paste0(p,"+"),p),
+         p_fdr = if_else(p_fdr < 0.001,"0.001",sprintf("%.3f", p_fdr)))|>
+  dplyr::select(c("terms" ,"Estimate" , "ci","p","p_fdr"))|>
+  kable(format = "html",
+        digits = 2, booktab = T, row.names = F, 
+        col.names = c("Terms",  "OR", "95% CI", "p value","p_fdr"),
+        escape = F, align = "lcccc") |>
+  kable_styling(latex_options = "hold_position") |>
+  pack_rows("Frontal", 1, 3) |>
+  pack_rows("Parietal", 4, 6)|>
+  pack_rows("Occipital", 7, 9)|>
+  pack_rows("Temporal", 10, 12)|>
+  pack_rows("Cingulate", 13, 15)|>
+  pack_rows("Insula", 16, 18)
+```
+
+## Volume
+
+```{r}
+df_result = NULL
+
+
+for (i in paste0(lobe_level,"_vol_z")){
+  df_result = rbind(df_result,lmm_gdm(data = df_sub, 
+                                      covariates = c("age_bl","sex","smri_vol_scs_intracranialv"),
+                                      predictor = "subtype", 
+                                      time = "eventname",
+                                      outcome = i, id = "SubID"))
+}
+
+df_adjusted <- df_result |>
+  mutate(
+    term_group = case_when(
+      grepl("^subtypeSubtype 2:", terms) ~ "Interaction",
+      grepl("^subtypeSubtype 2$", terms) ~ "Subtype2",
+      grepl("^eventname$", terms) ~ "Eventname",
+      TRUE ~ "Other"
+    )
+  ) |>
+  group_by(term_group) |>
+  mutate(p_fdr = p.adjust(p, method = "fdr")) |>
+  ungroup()
+
+df_adjusted|>
+  mutate(terms = rep(c("subtype2","event","interaction"), times = 6)) |>
+  mutate(p = if_else(p < 0.001, "0.001",sprintf("%.3f", p)),
+         p = if_else(p_fdr < 0.05, paste0(p,"+"),p),
+         p_fdr = if_else(p_fdr < 0.001,"0.001",sprintf("%.3f", p_fdr)))|>
+  dplyr::select(c("terms" ,"Estimate" , "ci","p","p_fdr"))|>
+  kable(format = "html",
+        digits = 2, booktab = T, row.names = F, 
+        col.names = c("Terms",  "OR", "95% CI", "p value","p_fdr"),
+        escape = F, align = "lcccc") |>
+  kable_styling(latex_options = "hold_position")  |>
+  pack_rows("Frontal", 1, 3) |>
+  pack_rows("Parietal", 4, 6)|>
+  pack_rows("Occipital", 7, 9)|>
+  pack_rows("Temporal", 10, 12)|>
+  pack_rows("Cingulate", 13, 15)|>
+  pack_rows("Insula", 16, 18)
+
+```
+
+## Area
+
+```{r}
+df_result = NULL
+for (i in paste0(lobe_level,"_area_z")){
+  df_result = rbind(df_result,lmm_gdm(data = df_sub, 
+                                      covariates = c("age","sex","smri_vol_scs_intracranialv"),
+                                      predictor = "subtype", 
+                                      time = "eventname",
+                                      outcome = i, id = "SubID"))
+}
+
+df_adjusted <- df_result |>
+  mutate(
+    term_group = case_when(
+      grepl("^subtypeSubtype 2:", terms) ~ "Interaction",
+      grepl("^subtypeSubtype 2$", terms) ~ "Subtype2",
+      grepl("^eventname$", terms) ~ "Eventname",
+      TRUE ~ "Other"
+    )
+  ) |>
+  group_by(term_group) |>
+  mutate(p_fdr = p.adjust(p, method = "fdr")) |>
+  ungroup()
+
+df_adjusted|>
+  mutate(terms = rep(c("subtype2","event","interaction"), times = 6)) |>
+  mutate(p = if_else(p < 0.001, "0.001",sprintf("%.3f", p)),
+         p = if_else(p_fdr < 0.05, paste0(p,"+"),p),
+         p_fdr = if_else(p_fdr < 0.001,"0.001",sprintf("%.3f", p_fdr)))|>
+  dplyr::select(c("terms" ,"Estimate" , "ci","p","p_fdr"))|>
+  kable(format = "html",
+        digits = 2, booktab = T, row.names = F, 
+        col.names = c("Terms",  "OR", "95% CI", "p value","p_fdr"),
+        escape = F, align = "lcccc") |>
+  kable_styling(latex_options = "hold_position")|>
+  pack_rows("Frontal", 1, 3) |>
+  pack_rows("Parietal", 4, 6)|>
+  pack_rows("Occipital", 7, 9)|>
+  pack_rows("Temporal", 10, 12)|>
+  pack_rows("Cingulate", 13, 15)|>
+  pack_rows("Insula", 16, 18)
+
+```
+
+
+
+# Supplementary
+
+## Table 1
+
+```{r, define labels}
+mylabels = list(sex = "Sex", 
+                age = "Age, months",
+                race = "Race/ethnicity",
+                household_income = "Family income",
+                pubertal_stage = "Pubertal stage",
+                parental_education = "Parental education (highest)",
+                weight_level = "Weight level",
+                bmi = "BMI",
+                bmiz = "BMI-z",
+                whtr = "WHtR",
+                anthro_height_cm = "Height(cm)",
+                anthro_weight_kg = "Weight(kg)",
+                birth_weight_oz = "Birth weight(oz)",
+                maternal_age = "Maternal age, yrs",
+                gestational_age = "Gestational age, months",
+                pregnacy_term = "Pregnacy Term",
+                alc_tobacco_use = "Maternal alcohol/tobacco use",
+                EstimatedTotalIntraCranialVol = "eTIV(mm³)",
+                adhd_c = "ADHD",
+                disruptive_behavior_c = "Disruptive Behavior Disorder",
+                anxiety_c = "Anxiety",
+                ocd_c = "OCD",
+                depressive_disorder_c = "Depressive Disorder",
+                bipolar_disorder_c = "Bipolar Disorder",
+                feeding_eating_disorder_c = "Feeding/Eating Disorder",
+                post_traumatic_stress_c = "Posttraumatic Stress Disorder",
+                schizophrenia_c = "Unspecified Schizophrenia Spectrum",
+                autism_c = "ASD"#,
+              #  adhd_p = "ADHD",
+              #  disruptive_behavior_p = "Disruptive Behavior Disorder",
+              #  anxiety_p = "Anxiety",
+              #  obsessive_compulsive_disorder_p = "OCD",
+              #  depressive_disorder_p = "MDD/Persistent Depressive Disorder",
+              #  bipolar_disorder_p = "Bipolar Disorder",
+              #  feeding_eating_disorder_p = "Feeding/Eating Disorder",
+              #  post_traumatic_stress_p = "Posttraumatic Stress Disorder",
+              #  schizophrenia_p = "Unspecified Schizophrenia Spectrum"
+              )
+
+```
+
+```{r, results='asis'}
+df_sub = df
+df_ez = NULL
+for (i in 1:length(mylabels)){
+  df_ez = rbind(df_ez,
+                effect_size(data = df_sub,
+                            i = names(mylabels)[i],
+                            by_y = "GDM_cat",
+                            labels = mylabels[[i]]))
+}
+
+df_ez = df_ez |>
+  mutate(Variable = paste0("**", Variable, "**"))
+
+control = tableby.control(test = TRUE
+                          ,total = TRUE
+                          ,numeric.stats = c("meansd")
+                          ,numeric.simplify = TRUE
+                          ,cat.stats = c("countpct")
+                          ,cat.simplify = TRUE
+                          ,cat.test = "chisq"
+                          ,chisq.correct = FALSE
+                          )
+
+tmp = formulize("GDM_cat",c("age","sex","race",
+                            "household_income", "parental_education","pubertal_stage",
+                            "weight_level","bmi","bmiz",
+                            "whtr","anthro_height_cm","anthro_weight_kg",
+                            "adhd_c","disruptive_behavior_c", "anxiety_c",
+                            "ocd_c","depressive_disorder_c",
+                            "bipolar_disorder_c","feeding_eating_disorder_c",
+                            "post_traumatic_stress_c"))
+
+tab = summary(tableby(tmp,data = df_sub,
+                      #control = control, 
+                      digits = 2), labelTranslations = mylabels)|>
+#  padjust(method = "fdr")|>
+  as.data.frame()|> 
+  rename(Variable = 1) |>
+  left_join(df_ez, by = "Variable")|>
+  mutate(ez = if_else(is.na(ez),"",as.character(ez)))|>
+  rename(`Effect Size` = ez)|>
+  select(Variable,`1 (N=573)`,`0 (N=2854)`,	`Total (N=3427)`,`Effect Size`, `p value`)
+tab|>
+  kable(format = "markdown", align = "lccc")
+```
+
+## KSADS Past
+
+
+
+```{r, results='asis'}
+mylabels = list(
+                adhd_p = "ADHD",
+                disruptive_behavior_p = "Disruptive Behavior Disorder",
+                anxiety_p = "Anxiety",
+                ocd_p = "OCD",
+                depressive_disorder_p = "MDD/Persistent Depressive Disorder",
+                bipolar_disorder_p = "Bipolar Disorder",
+                feeding_eating_disorder_p = "Feeding/Eating Disorder",
+                post_traumatic_stress_p = "Posttraumatic Stress Disorder",
+                schizophrenia_p = "Unspecified Schizophrenia Spectrum")
+
+df_sub = df|>filter(subtype != "HC")
+
+df_ez = NULL
+for (i in 1:length(mylabels)){
+  #print(names(mylabels)[i])
+  df_ez = rbind(df_ez,
+                effect_size(data = df_sub,
+                            i = names(mylabels)[i],
+                            by_y = "subtype",
+                            labels = mylabels[[i]]))
+}
+
+df_ez = df_ez |>
+  mutate(Variable = paste0("**", Variable, "**"))
+
+
+control = tableby.control(test = TRUE
+                          ,total = TRUE
+                          ,numeric.stats = c("meansd")
+                          ,numeric.simplify = TRUE
+                          ,cat.stats = c("countpct")
+                          ,cat.simplify = TRUE
+                          ,cat.test = "chisq"
+                          ,chisq.correct = FALSE
+                          )
+
+
+tmp = formulize("subtype",c("adhd_p","disruptive_behavior_p", "anxiety_p",
+                  "ocd_p","depressive_disorder_p",
+                  "bipolar_disorder_p","feeding_eating_disorder_p",
+                  "post_traumatic_stress_p"))
+
+
+tab = summary(tableby(tmp,
+                      data = df_sub,
+                      control = control, digits = 2),labelTranslations = mylabels)|>
+  padjust(method = "fdr")|>
+  as.data.frame()|> 
+  rename(Variable = 1) |>
+  left_join(df_ez, by = "Variable")|>
+  mutate(ez = if_else(is.na(ez),"",as.character(ez)))|>
+  rename(`Effect Size` = ez)|>
+  select(Variable,`Subtype 1 (N=362)`,	`Subtype 2 (N=211)`,`Total (N=573)`,`Effect Size`, `p value`)
+
+
+tab|>
+  kable(format = "markdown", align = "lccc")
+```
+
+
+
+## CBCL
+
+```{r,results='asis'}
+
+mylabels = list(
+  cbcl_scr_syn_anxdep_t     = "Anxious/Depressed",
+  cbcl_scr_syn_withdep_t    = "Withdrawn/Depressed",
+  cbcl_scr_syn_somatic_t    = "Somatic Complaints",
+  cbcl_scr_syn_social_t     = "Social Problems",
+  cbcl_scr_syn_thought_t    = "Thought Problems",
+  cbcl_scr_syn_attention_t  = "Attention Problems",
+  cbcl_scr_syn_rulebreak_t  = "Rule-Breaking Behavior",
+  cbcl_scr_syn_aggressive_t = "Aggressive Behavior",
+  cbcl_scr_syn_internal_t   = "Internalizing Problems",
+  cbcl_scr_syn_external_t   = "Externalizing Problems",
+  cbcl_scr_syn_totprob_t    = "Total Problems",
+  
+  cbcl_scr_dsm5_depress_t   = "DSM Depression",
+  cbcl_scr_dsm5_anxdisord_t = "DSM Anxiety Disorder",
+  cbcl_scr_dsm5_somaticpr_t = "DSM Somatic Problems",
+  cbcl_scr_dsm5_adhd_t      = "DSM ADHD",
+  cbcl_scr_dsm5_opposit_t   = "DSM Oppositional Defiant",
+  cbcl_scr_dsm5_conduct_t   = "DSM Conduct Disorder",
+  
+  cbcl_scr_07_sct_t         = "Sluggish Cognitive Tempo",
+  cbcl_scr_07_ocd_t         = "Obsessive-Compulsive Problems",
+  cbcl_scr_07_stress_t      = "Stress Problems"
+)
+
+
+df_ez = NULL
+for (i in 1:length(mylabels)){
+  #print(names(mylabels)[i])
+  df_ez = rbind(df_ez,
+                effect_size(data = df_sub,
+                            i = names(mylabels)[i],
+                            by_y = "subtype",
+                            labels = mylabels[[i]]))
+}
+
+df_ez = df_ez |>
+  mutate(Variable = paste0("**", Variable, "**"))
+
+tab = summary(tableby(subtype ~.,
+                      data = df_sub|>select(subtype,starts_with("cbcl_") & ends_with("_t")),
+                      control = control, digits = 2),labelTranslations = mylabels)|>
+  padjust(method = "fdr")|>
+  as.data.frame()|> 
+  rename(Variable = 1) |>
+  left_join(df_ez, by = "Variable")|>
+  mutate(ez = if_else(is.na(ez),"",as.character(ez)))|>
+  rename(`Effect Size` = ez)|>
+  select(Variable,`Subtype 1 (N=362)`,	`Subtype 2 (N=211)`,`Total (N=573)`,`Effect Size`, `p value`)
+
+
+
+tab|>
+  kable(format = "markdown", align = "lccc")
+```
+
+
+
+```{r}
+df_result = NULL
+
+df_sub = df_long|> filter(subtype != "HC",!is.na(cbcl_scr_syn_anxdep_t),eventname %in% c(0,2,4))
+for (i in cbcl_list){
+  df_result = rbind(df_result,lmm_gdm(data = df_sub, 
+                                      covariates = c("age_bl","sex","race","household_income","pubertal_stage","parental_education"),
+                                      time = "eventname",
+                                      predictor = "subtype", 
+                                      outcome = i, id = "SubID"))
+}
+
+df_adj = df_result |>
+  mutate(
+    term_group = case_when(
+      grepl("^subtypeSubtype 2:", terms) ~ "Interaction",
+      grepl("^subtypeSubtype 2$", terms) ~ "Subtype2",
+      grepl("^eventname$", terms) ~ "Eventname",
+      TRUE ~ "Other"
+    )
+  ) |>
+  group_by(term_group) |>
+  mutate(p_fdr = p.adjust(p, method = "fdr")) |>
+  ungroup()|>
+  mutate(variables = rep(cbcl_list, each = 3))|>
+  select(variables, everything(), -term_group)
+```
+
+
+## Cognitive-NIH tool box
+
+```{r, results='asis'}
+
+
+mylabels = list(
+  nihtbx_picvocab_fc     = "Picture Vocabulary (Crystallized)",
+  nihtbx_flanker_fc      = "Flanker Inhibitory Control (Fluid)",
+  nihtbx_pattern_fc      = "Pattern Comparison Processing Speed (Fluid)",
+  nihtbx_picture_fc      = "Picture Sequence Memory (Fluid)",
+  nihtbx_reading_fc      = "Oral Reading Recognition (Crystallized)",
+  nihtbx_cardsort_fc     = "Dimensional Change Card Sort (Fluid)",
+  nihtbx_list_fc         = "List Sorting Working Memory (Fluid)",
+  nihtbx_cryst_fc        = "Crystallized Composite",
+  nihtbx_fluidcomp_fc    = "Fluid Composite",
+  nihtbx_totalcomp_fc    = "Total Cognition Composite"
+)
+
+df_sub = df|>filter(subtype!="HC")|>
+                        select(subtype,starts_with("nih") & ends_with("_fc"))
+df_ez = NULL
+for (i in 1:length(mylabels)){
+  #print(names(mylabels)[i])
+  df_ez = rbind(df_ez,
+                effect_size(data = df_sub,
+                            i = names(mylabels)[i],
+                            by_y = "subtype",
+                            labels = mylabels[[i]]))
+}
+
+df_ez = df_ez |>
+  mutate(Variable = paste0("**", Variable, "**"))
+
+
+control = tableby.control(test = TRUE
+                          ,total = TRUE
+                          ,numeric.stats = c("Nmiss","meansd")
+                          ,numeric.simplify = TRUE
+                          ,cat.stats = c("countpct","Nmiss")
+                          ,cat.simplify = TRUE
+                          ,cat.test = "chisq"
+                          ,chisq.correct = FALSE
+                          )
+
+
+
+tab = summary(tableby(subtype~ .,
+                      data = df_sub
+                      ,control = control
+                      , digits = 2)
+              ,labelTranslations = mylabels)|>
+  padjust(method = "fdr")|>
+  as.data.frame()|> 
+  rename(Variable = 1) |>
+  left_join(df_ez, by = "Variable")|>
+  mutate(ez = if_else(is.na(ez),"",as.character(ez)))|>
+  rename(`Effect Size` = ez)|>
+  select(Variable,`Subtype 1 (N=362)`,	`Subtype 2 (N=211)`,`Total (N=573)`,`Effect Size`, `p value`)
+
+
+tab|>
+  kable(format = "markdown", align = "lccc")
+```
+
+
+
+
+```{r}
+df_result = NULL
+
+df_sub = df_long|> filter(subtype != "HC",eventname %in% c(0,2,4))
+for (i in nih_list){
+  df_result = rbind(df_result,lmm_gdm(data = df_sub, 
+                                      covariates = c("age_bl","sex","race","household_income","pubertal_stage","parental_education"),
+                                      time = "eventname",
+                                      predictor = "subtype", 
+                                      outcome = i, id = "SubID"))
+}
+
+df_adj = df_result |>
+  mutate(
+    term_group = case_when(
+      grepl("^subtypeSubtype 2:", terms) ~ "Interaction",
+      grepl("^subtypeSubtype 2$", terms) ~ "Subtype2",
+      grepl("^eventname$", terms) ~ "Eventname",
+      TRUE ~ "Other"
+    )
+  ) |>
+  group_by(term_group) |>
+  mutate(p_fdr = p.adjust(p, method = "fdr")) |>
+  ungroup()|>
+  mutate(variables = rep(nih_list, each = 3))|>
+  select(variables, everything(), -term_group)
+```
+
+
+
+
